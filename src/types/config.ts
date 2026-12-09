@@ -6,7 +6,7 @@
  * because it's built from one, so splitting them would make every file that takes a `Ctx` name
  * two paths.
  */
-import type { Client, ForumChannel, Guild, TextChannel } from 'discord.js';
+import type { Client, ForumChannel, Guild, NewsChannel, TextChannel } from 'discord.js';
 
 export interface Config {
   token: string;
@@ -28,5 +28,5 @@ export interface Ctx {
   config: Config;
   guild: Guild;
   forum: ForumChannel;
-  digestChannel: TextChannel;
+  digestChannel: TextChannel | NewsChannel;
 }

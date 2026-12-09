@@ -2,9 +2,11 @@ import {
   ApplicationCommandOptionType, ApplicationCommandType, ApplicationIntegrationType,
   ChannelType, Collection, InteractionContextType, MessageFlags, PermissionFlagsBits, PermissionsBitField,
 } from 'discord.js';
-import type { AutocompleteInteraction, ButtonInteraction, ChatInputCommandInteraction, Guild, Interaction } from 'discord.js';
+import type { AutocompleteInteraction, ButtonInteraction, ChatInputCommandInteraction, Guild, Interaction, NewsChannel } from 'discord.js';
 import { afterEach, expect, test, vi } from 'vitest';
 import { loadConfig } from '../src/config.ts';
+import { createContexts } from '../src/context.ts';
+import { openGuildDatabase } from '../src/database.ts';
 import { commands, removeGuildCommands, route } from '../src/interactions.ts';
 import { SETUP_REQUIRED } from '../src/setup.ts';
 import type { Ctx } from '../src/types/config.ts';
@@ -58,7 +60,7 @@ test('global setup requires both typed channel choices and Manage Server', () =>
     expect.objectContaining({ name: 'forum', type: ApplicationCommandOptionType.Channel,
       channel_types: [ChannelType.GuildForum], required: true }),
     expect.objectContaining({ name: 'digest', type: ApplicationCommandOptionType.Channel,
-      channel_types: [ChannelType.GuildText], required: true }),
+      channel_types: [ChannelType.GuildText, ChannelType.GuildAnnouncement], required: true }),
   ]);
   expect(commands.find((command) => command.name === 'event')!.default_member_permissions).toBeUndefined();
 });
@@ -125,6 +127,30 @@ test('setup can run before any context exists and immediately creates the digest
   expect(command.editReply).toHaveBeenCalledWith(expect.objectContaining({
     content: expect.stringContaining('Setup saved'),
   }));
+});
+
+test('setup pins the digest in an announcement channel and reuses it after reload', async () => {
+  const board = { ...textChannel('222'), type: ChannelType.GuildAnnouncement } as unknown as NewsChannel;
+  const { client, guild } = server('one', forum('111'), board);
+  const command = Object.assign(interaction(guild.id, 'setup'), { guild });
+  const database = openGuildDatabase(':memory:');
+  try {
+    await route(command, config, createContexts(client, config, database));
+    expect(command.editReply).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.stringContaining('Setup saved'),
+    }));
+    const { items } = await board.messages.fetchPins();
+    expect(items).toHaveLength(1);
+
+    const restarted = createContexts(client, config, database);
+    await restarted.refresh(guild);
+    expect(restarted.get(guild.id)).toMatchObject({ digestChannel: board });
+    await route(interaction(guild.id), config, restarted);
+    expect(items[0].message.edit).toHaveBeenCalledOnce();
+    expect(board.send).toHaveBeenCalledOnce();
+  } finally {
+    database.close();
+  }
 });
 
 test('runtime authorization prevents users without Manage Server from changing setup', async () => {

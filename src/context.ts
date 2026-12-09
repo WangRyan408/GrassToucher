@@ -32,7 +32,10 @@ export async function buildContext(
   const channels = await guild.channels.fetch();
   const forum = channels.get(setup.forumId);
   const digestChannel = channels.get(setup.digestChannelId);
-  if (forum?.type !== ChannelType.GuildForum || digestChannel?.type !== ChannelType.GuildText) {
+  if (
+    forum?.type !== ChannelType.GuildForum ||
+    (digestChannel?.type !== ChannelType.GuildText && digestChannel?.type !== ChannelType.GuildAnnouncement)
+  ) {
     return 'The configured forum or digest channel is missing or has the wrong type. ' +
       'Ask someone with Manage Server to run `/setup forum: digest:` again.';
   }

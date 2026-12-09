@@ -33,8 +33,8 @@ pins endpoint only accepts the new one. If the log says it can't pin the digest,
 
 **3. Make the channels**
 
-A **forum** channel for events and a normal **text** channel for the digest. Both are required,
-and their names are up to you. Give the bot the invite permissions above in those channels.
+A **forum** channel for events and a **text** or **announcement** channel for the digest. Both are
+required, and their names are up to you. Give the bot the invite permissions above in those channels.
 
 **4. Configure**
 

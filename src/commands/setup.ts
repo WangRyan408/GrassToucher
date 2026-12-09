@@ -25,8 +25,8 @@ export const setupCommand = new SlashCommandBuilder()
     .setRequired(true))
   .addChannelOption((option) => option
     .setName('digest')
-    .setDescription('Text channel for the pinned event digest')
-    .addChannelTypes(ChannelType.GuildText)
+    .setDescription('Text or announcement channel for the pinned event digest')
+    .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
     .setRequired(true))
   .toJSON();
 
