@@ -33,14 +33,13 @@ export const MAX_PER_LIST = 40;
 interface ChoiceMeta {
   emoji: string;
   label: string;
-  style: ButtonStyle;
 }
 
 /** Typed as a full Record, so a new RsvpChoice can't be added without a button for it. */
 export const CHOICES: Record<RsvpChoice, ChoiceMeta> = {
-  going: { emoji: '✅', label: 'Going', style: ButtonStyle.Success },
-  maybe: { emoji: '🤔', label: 'Maybe', style: ButtonStyle.Secondary },
-  no: { emoji: '❌', label: "Can't", style: ButtonStyle.Secondary },
+  going: { emoji: '✅', label: 'Going' },
+  maybe: { emoji: '🤔', label: 'Maybe' },
+  no: { emoji: '❌', label: "Can't" },
 };
 
 /** `Object.entries` widens the key to `string`; the three loops below need it kept. */
@@ -55,7 +54,7 @@ export function rsvpRow(): ActionRowBuilder<ButtonBuilder> {
         .setCustomId(`${RSVP_PREFIX}:${key}`)
         .setLabel(c.label)
         .setEmoji(c.emoji)
-        .setStyle(c.style),
+        .setStyle(ButtonStyle.Secondary),
     ),
   );
 }
