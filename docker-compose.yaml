@@ -19,3 +19,6 @@ services:
 
 volumes:
   grasstoucher-data:
+    # Keep the existing volume even if the checkout/project is renamed or `down -v` is used.
+    name: grasstoucher_grasstoucher-data
+    external: true

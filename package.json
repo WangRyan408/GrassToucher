@@ -14,12 +14,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "chrono-node": "^2.10.1",
-    "discord.js": "^14.27.0"
+    "chrono-node": "^2.10.3",
+    "discord.js": "^14.28.1"
   },
   "devDependencies": {
-    "@types/node": "^24.13.3",
-    "typescript": "^7.0.2",
-    "vitest": "^4.1.10"
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }

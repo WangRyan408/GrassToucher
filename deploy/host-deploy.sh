@@ -25,6 +25,10 @@ if [[ ! $TAG =~ ^([0-9a-f]{7,40}|latest)$ ]]; then
 fi
 export TAG
 
+# Compose must reuse the setup database, including when deploying from a renamed checkout.
+# Create it once on a new host; subsequent deploys leave its contents alone.
+docker volume create grasstoucher_grasstoucher-data > /dev/null
+
 echo "Deploying $TAG from $PWD"
 docker compose pull
 

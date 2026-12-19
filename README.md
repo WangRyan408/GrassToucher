@@ -46,6 +46,7 @@ $EDITOR .env
 **5. Run**
 
 ```sh
+docker volume create grasstoucher_grasstoucher-data
 docker compose up --build -d
 docker compose logs -f
 ```
@@ -62,9 +63,12 @@ local runs; Compose sets it to `/data/grasstoucher.sqlite` inside the container.
 `.env`. Existing pinned setup records are imported automatically the first time the new version
 starts, then unpinned best-effort.
 
-The `grasstoucher-data` Docker volume survives container rebuilds and `docker compose down`. Keep
-it when deploying new images; `docker compose down -v` removes it and erases the saved channel
-selections. To back up the database, stop the bot and copy the SQLite file from that volume.
+The `grasstoucher_grasstoucher-data` Docker volume stores setup outside the container. Its explicit
+name reuses the existing database even if the checkout or Compose project changes. It is external
+to Compose, so container rebuilds and `docker compose down -v` leave it intact. The create command
+above reuses the volume if it already exists; run it once on a new host. To back up the database,
+stop the bot and copy the SQLite file from that volume. Moving to another VM requires copying the
+database too.
 
 For the existing image-only CI deployment, install the updated Compose file on the host **before
 deploying the first SQLite image**. CI does not update that file, so the previous version would
@@ -358,7 +362,7 @@ Not commitments — what's worth doing next, and what's already landed.
 |:---:|---|---|
 | ✅ | **Recurring posts and timed pauses** | Optional `daily`, `weekly`, `bi-weekly` or `monthly` advances the same post to its next occurrence; `/event pause duration:3d` hides only the post it's run in until the deadline expires. The finding: fixed millisecond intervals drift across daylight saving, and advancing from February's clamped date loses a January 31 anchor. Costs: cadence, timezone and original date stored in the embed, calendar arithmetic with month-end clamping, full archive discovery, and one sweep of up to ten minutes before rollover or pause recovery. RSVPs carry over, reminders reset, and restarts jump over missed occurrences. Old boolean records need an explicit cadence selection. |
 | ✅ | **TBD event dates** | `when:TBD` creates an undated event or clears an existing date; an ordinary `when:` schedules it later. The finding: the start time also drives the embed codec, digest order, status and sweep, so accepting one extra word in the slash command wasn't enough. Costs: a nullable start time stored as an explicit **When: TBD** field, undated events listed after scheduled ones, and reminders and timed archiving held until a date exists. Date changes reset the reminder marker. |
-| ✅ | **Run across servers without env IDs** | Global commands and a separate context for each server, with `/setup forum: digest:` choosing both channels explicitly. The finding: channel names cannot tell you which forum an admin intended, and in-memory setup disappears with the container. One SQLite `guild_config` table stores channel IDs by guild; a named Docker volume carries it across container replacement. Costs: Manage Server for setup, Pin Messages for the digest, a one-time scan to migrate old pinned setup records, and one channel fetch per server per sweep. Every event command and button stays blocked until both channels are configured. Back up the volume; `docker compose down -v` removes it. |
+| ✅ | **Run across servers without env IDs** | Global commands and a separate context for each server, with `/setup forum: digest:` choosing both channels explicitly. The finding: channel names cannot tell you which forum an admin intended, and in-memory setup disappears with the container. One SQLite `guild_config` table stores channel IDs by guild; an external Docker volume with an explicit name carries it across container replacement, project renames and `docker compose down -v`. Costs: create the volume once on a new host, Manage Server for setup, Pin Messages for the digest, a one-time scan to migrate old pinned setup records, and one channel fetch per server per sweep. Every event command and button stays blocked until both channels are configured. Back up the volume and copy its database when moving hosts. |
 | ❌ | **Self-host Photon** | The public instance disclaims its own availability, and on 2026-08-12 spent ~30s per query against a 2s budget — indistinguishable from down. Code cost is one env var (`ENDPOINT` in `src/places.ts`); the rest is operational, and that's the catch — Java 21+, a search index, and a 64GB RAM recommendation at planet scale, so a 16GB box means a country dump and a capped heap. Plausible, untested. Hosted providers want an account and a key, the exact thing Photon avoided. |
 | ✅ | **Status dots on post names** | 🟢/⚫/🔴 on post names, so state reads from the channel list. The finding: **archive state can't carry it** — renaming an archived thread reopens it, so a dot meaning "archived" destroys what it reports, and auto-archive-on-quiet would redden upcoming events anyway. Discord won't colour a thread name either, so the dot follows event state off the existing `embedColor` rule. Costs: a post now greys at its start time rather than at archive time, one rename per state change against a 2-per-10-min limit, and posts archived before this keep undotted names. |
 | ✅ | **Looser `when:` input** | `tomorrow 7pm` via `chrono-node`, with the resolved instant echoed back before submit — a parser that guesses without showing its work just moves the mistake to after the post exists. The finding: **chrono's own `Date` is the wrong output**, since it resolves against one fixed offset, so a November date parsed in August comes out an hour off; the bridge hands its wall-clock *components* to `zonedToDate` instead, which `test/time.test.ts` pins. Cost: the first runtime dep past discord.js, 2.76 MB. date-fns and Luxon can't parse `tomorrow` at all; `Temporal` would replace `zonedToDate` outright but is still `undefined` in Bun 1.3.2. |

@@ -101,8 +101,19 @@ could name is a path the forced command isn't restricting.
 
 ## On the host, once
 
-Clone the repo, write `.env` (see the README's Setup), then generate a key for this and nothing
-else:
+Clone the repo, write `.env` (see the README's Setup), and create the setup volume before the
+first manual start:
+
+```sh
+docker volume create grasstoucher_grasstoucher-data
+```
+
+The deploy script also creates it if absent. The name matches the original volume produced by
+the `GrassToucher` checkout, so existing deployments keep their data. If your old Compose project
+used a different name, set `volumes.grasstoucher-data.name` in the host's Compose file to its
+existing volume name before deploying. External volumes survive `docker compose down -v`.
+
+Then generate a key for this and nothing else:
 
 ```sh
 ssh-keygen -t ed25519 -f ~/.ssh/gh_deploy -C deploy@github-actions -N ''
@@ -168,4 +179,7 @@ docker inspect --format '{{json .Mounts}}' "$(docker compose ps -q bot)"
 ```
 
 The output must include a volume with `Destination` set to `/data`. Keep that volume when
-recreating the container.
+recreating the container. The current Compose file explicitly reuses
+`grasstoucher_grasstoucher-data` as an external volume; update the host's Compose file to apply
+that protection. Renaming the checkout or changing the Compose project then keeps the same
+database. Moving the bot to another VM still requires copying the database from the old host.
