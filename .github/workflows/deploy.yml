@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production # Add required reviewers here if you ever want deploys gated.
     env:
-      SSH_HOST: 35.212.142.38
+      SSH_HOST: 136.66.173.41
       SSH_USER: ${{ secrets.SSH_USER }}
       # The automatic path deploys the exact commit that was just built, not `latest`, so
       # `docker compose ps` on the host names the running commit.
