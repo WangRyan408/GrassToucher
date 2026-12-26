@@ -67,8 +67,8 @@ export function parseWhen(
 }
 
 /**
- * The guard in-thread commands share: is this one of our events, and may this person
- * act on it? Only the creator can edit, including undoing a cancellation.
+ * Keep the permission check here so editing, cancelling, pausing and resuming
+ * all agree on who can change an event.
  *
  * Returns the entry, or the complaint to show — same reason as `parseWhen`. The thread comes
  * off the interaction rather than being passed in: every caller passed `interaction.channel`.
@@ -87,7 +87,6 @@ export async function resolveEvent(
   if (!entry) return "This thread isn't a GrassToucher event.";
 
   if (entry.event.organizerId === interaction.user.id) return entry;
-  if (verb === 'edit') return 'Only the person who created this event can edit it.';
   if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageThreads)) return entry;
   return `Only the organizer (or a mod) can ${verb} this event.`;
 }

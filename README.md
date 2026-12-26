@@ -98,7 +98,7 @@ available. Each sweep checks the selected channels too.
 |---|---|
 | `/setup forum: digest:` | Requires Manage Server. Selects both channels for this server, validates permissions and saves setup in SQLite. Run it again to change the selection. |
 | `/event create title: when: [where:] [description:] [image:] [timezone:] [recurring:]` | `when` takes what you'd say out loud and previews the resolved time as you type; use `TBD` for a date still to be decided. `timezone` accepts a city (`Berlin`), an abbreviation (`PST`) or a full IANA name, and defaults to `DEFAULT_TZ`. Optional `recurring` choices: `daily`, `weekly`, `bi-weekly`, `monthly`. |
-| `/event edit [title:] [when:] [where:] [description:] [image:] [remove-image:] [timezone:] [uncancel:] [recurring:]` | Run it **inside the event's thread**. Only the event creator can edit it. Set `when:TBD` to clear a date, or supply a time to schedule an undated event. `recurring` changes the cadence; `none` stops repeating. `uncancel: True` brings a cancelled event back. |
+| `/event edit [title:] [when:] [where:] [description:] [image:] [remove-image:] [timezone:] [uncancel:] [recurring:]` | Run it **inside the event's thread**. The creator or anyone with **Manage Threads** can edit it. Set `when:TBD` to clear a date, or supply a time to schedule an undated event. `recurring` changes the cadence and `none` stops repeating. `uncancel: True` brings a cancelled event back. |
 | `/event cancel` | Run it **inside the event's thread**. Asks you to confirm, then marks the post CANCELLED and DMs everyone who RSVP'd. |
 | `/event pause [duration:]` | Run it **inside the event's thread**. Organizer or anyone with Manage Threads. Omit the duration to pause indefinitely, or give a duration such as `30m`, `2h`, `3d` or `1 week`. |
 | `/event resume` | Run it **inside the event's thread**. Organizer or anyone with Manage Threads. Ends an indefinite or timed pause immediately. |
@@ -303,8 +303,8 @@ marks it. The digest catches up a second later, since the bot watches for thread
 than waiting for the sweep. Archiving does *not* cancel: archived posts stay in the digest on
 purpose, since an event nobody chats in shouldn't vanish.
 
-Only the person listed under **Created by** can edit the event or undo a cancellation.
-The creator and anyone with **Manage Threads** can cancel, pause or resume it. The *bot* authors
+The person listed under **Created by** and anyone with **Manage Threads** can edit, cancel,
+reinstate, pause or resume the event. The *bot* authors
 every event post, so Discord's own "delete post" is mod-only here — which is why cancelling is a command.
 
 ## Development

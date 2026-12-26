@@ -294,25 +294,37 @@ test.each([null, '', '   ', 'asdfqwer'])('rejects blank or unreadable dates: %s'
   }));
 });
 
-test.each([
-  ['an attendee', ORGANIZER, 0n],
-  ['a moderator', ORGANIZER, PermissionFlagsBits.ManageThreads],
-  ['a moderator when the creator is unknown', null, PermissionFlagsBits.ManageThreads],
-] as const)('rejects /event edit by %s without changing the post or notifying attendees', async (_, organizerId, permissions) => {
+test.each([ORGANIZER, null])('rejects /event edit by an attendee without Manage Threads (creator: %s)', async (organizerId) => {
   const { contexts, addPost, sendDm } = world();
   const { thread, message, post } = addPost(event({ organizerId, cancelled: true }));
   const edit = command({ title: 'Picnic', uncancel: true, image: IMAGE }, thread, 'edit');
-  Object.assign(edit, { user: { id: ATTENDEE }, memberPermissions: new PermissionsBitField(permissions) });
+  Object.assign(edit, { user: { id: ATTENDEE }, memberPermissions: new PermissionsBitField() });
 
   await route(edit, config, contexts);
 
   expect(edit.reply).toHaveBeenCalledWith({
-    content: 'Only the person who created this event can edit it.',
+    content: 'Only the organizer (or a mod) can edit this event.',
     flags: MessageFlags.Ephemeral,
   });
   expect(message.edit).not.toHaveBeenCalled();
   expect(post.setName).not.toHaveBeenCalled();
   expect(sendDm).not.toHaveBeenCalled();
+});
+
+test.each([ORGANIZER, null])('Manage Threads permits editing and reinstating an event (creator: %s)', async (organizerId) => {
+  const { contexts, addPost } = world();
+  const { thread, stored } = addPost(event({ organizerId, cancelled: true }));
+  const edit = command({ title: 'Picnic', uncancel: true, image: IMAGE }, thread, 'edit');
+  Object.assign(edit, {
+    user: { id: ATTENDEE, toString: () => `<@${ATTENDEE}>` },
+    memberPermissions: new PermissionsBitField(PermissionFlagsBits.ManageThreads),
+  });
+
+  await route(edit, config, contexts);
+
+  expect(stored()).toMatchObject({
+    organizerId, title: 'Picnic', cancelled: false, imageUrl: 'attachment://event-123.png',
+  });
 });
 
 test('can clear a date, schedule it later, and deliver a fresh reminder exactly once', async () => {

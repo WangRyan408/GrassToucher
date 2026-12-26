@@ -17,7 +17,7 @@ import { content, ephemeral, parseTimeZone, parseWhen, resolveEvent } from './sh
 export const editSubcommand = (sub: SlashCommandSubcommandBuilder) =>
   sub
     .setName('edit')
-    .setDescription("Edit an event you created (run inside the event's thread)")
+    .setDescription('Edit this event in its thread (organizer or anyone with Manage Threads)')
     .addStringOption((o) => o.setName('title').setDescription('New name').setMaxLength(100))
     .addStringOption((o) =>
       o
