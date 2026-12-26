@@ -9,6 +9,7 @@ import {
   applyRsvp,
   displayTitle,
   embedColor,
+  forumPreview,
   fromEmbed,
   isPaused,
   notifyRecipients,
@@ -29,6 +30,7 @@ const PAST = new Date('2020-01-01T00:00:00.000Z');
 const sample = (over: Partial<Event> = {}): Event => ({
   title: 'Touch Grass',
   description: 'Outside. The big room.',
+  imageUrl: null,
   where: 'Dolores Park',
   startsAt: new Date('2026-08-15T17:30:00.000Z'),
   organizerId: '111111111111111111',
@@ -46,6 +48,29 @@ const roundTrip = (event: Event) => fromEmbed(toEmbed(event).toJSON());
 test('survives a round-trip through the embed', () => {
   const event = sample();
   expect(roundTrip(event)).toStrictEqual(event);
+});
+
+test('linked images stay embedded and uploads stay available as forum attachments', () => {
+  const linked = sample({ imageUrl: 'https://cdn.discordapp.com/attachments/123/456/walk.png?ex=123' });
+  expect(toEmbed(linked).toJSON().image?.url).toBe(linked.imageUrl);
+  expect(roundTrip(linked)).toStrictEqual(linked);
+  const uploaded = sample({ imageUrl: 'attachment://event-123.png' });
+  expect(toEmbed(uploaded).toJSON().image).toBeUndefined();
+  expect(roundTrip(uploaded)).toStrictEqual(uploaded);
+});
+
+test('forum excerpts preserve emoji and leave the full description in the event', () => {
+  const description = '🌳'.repeat(201);
+  const event = sample({ description });
+  expect(forumPreview(event).content).toBe('🌳'.repeat(199) + '…');
+  expect(roundTrip(event).description).toBe(description);
+});
+
+test('a blank description adds no placeholder and a long image link is never cut in half', () => {
+  const imageUrl = 'https://example.org/park.png?' + 'x'.repeat(2000);
+  const event = sample({ description: '   ', imageUrl });
+  expect(forumPreview(event).content).toBe('');
+  expect(roundTrip(event).imageUrl).toBe(imageUrl);
 });
 
 test('TBD survives an embed round-trip without acquiring a timestamp', () => {
@@ -76,11 +101,26 @@ test('recurring and pause state survive an embed round-trip, including milliseco
   expect(threadName(event)).toBe('🟡 Touch Grass');
 });
 
+test('an indefinite pause survives the embed without a deadline and cancellation still takes priority', () => {
+  const event = sample({ pausedUntil: 'indefinite' });
+  expect(roundTrip(event)).toStrictEqual(event);
+  const embed = toEmbed(event).toJSON();
+  expect(embed.footer?.text).toContain('paused:indefinite');
+  expect(embed.fields?.find((field) => field.name === 'Paused indefinitely')?.value).toContain('/event resume');
+  expect(embed.fields?.some((field) => field.name === 'Paused until')).toBe(false);
+  expect(embed.color).toBe(COLOR_PAUSED);
+  expect(threadName(event)).toBe('🟡 Touch Grass');
+  event.cancelled = true;
+  expect(roundTrip(event)).toStrictEqual(event);
+  expect(embedColor(event)).toBe(COLOR_CANCELLED);
+  expect(threadName(event)).toBe('🔴 Touch Grass — CANCELLED');
+});
+
 test('legacy posts default to one-off and unpaused, and malformed pause markers are ignored', () => {
   const embed = toEmbed(sample()).toJSON();
   expect(fromEmbed(embed).recurring).toBeNull();
   expect(fromEmbed(embed).pausedUntil).toBeNull();
-  for (const marker of ['paused:garbage', 'paused:999999999999999999999999999999999999', 'not-recurring']) {
+  for (const marker of ['paused:garbage', 'paused:indefiniteOops', 'paused:999999999999999999999999999999999999', 'not-recurring']) {
     embed.footer = { text: `GrassToucher · org:111111111111111111 · ${marker}` };
     expect(fromEmbed(embed).pausedUntil).toBeNull();
     expect(fromEmbed(embed).recurring).toBeNull();

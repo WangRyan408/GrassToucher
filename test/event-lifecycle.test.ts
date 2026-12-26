@@ -5,6 +5,7 @@ import { handleCancelConfirm } from '../src/commands/cancel.ts';
 import { handleCreate } from '../src/commands/create.ts';
 import { handleEdit } from '../src/commands/edit.ts';
 import { handlePause } from '../src/commands/pause.ts';
+import { handleResume } from '../src/commands/resume.ts';
 import { loadConfig } from '../src/config.ts';
 import { rebuildDigest } from '../src/digest.ts';
 import { COLOR_PAST, fromEmbed, threadName, toEmbed } from '../src/event.ts';
@@ -19,6 +20,10 @@ import { forum, server, textChannel } from './helpers/discord.ts';
 const NOW = new Date('2030-01-01T12:00:00Z');
 const ORGANIZER = '111111111111111111';
 const ATTENDEE = '222222222222222222';
+const IMAGE = {
+  id: '123', name: 'Trail map.PNG', contentType: 'image/png', size: 512,
+  url: 'https://cdn.discordapp.com/ephemeral-attachments/111/123/Trail_map.png?ex=123',
+};
 const config = loadConfig({ DISCORD_TOKEN: 'test-token', DEFAULT_TZ: 'UTC' });
 
 beforeEach(() => {
@@ -36,7 +41,7 @@ function schedule(frequency: RecurrenceFrequency = 'weekly', anchor: Date | null
 
 function event(over: Partial<Event> = {}): Event {
   return {
-    title: 'Walk', description: null, where: null, startsAt: null,
+    title: 'Walk', description: null, imageUrl: null, where: null, startsAt: null,
     organizerId: ORGANIZER, reminded: false, cancelled: false,
     recurring: null, pausedUntil: null,
     rsvp: { going: [ORGANIZER, ATTENDEE], maybe: [], no: [] },
@@ -64,9 +69,11 @@ function world() {
     const id = String(active.size + archived.size + 1);
     const message = {
       author: { id: client.user.id },
+      content: '',
       embeds: [toEmbed(record).toJSON()],
-      edit: vi.fn(async (options: { embeds: EmbedBuilder[] }) => {
-        message.embeds = options.embeds.map((embed) => embed.toJSON());
+      edit: vi.fn(async (options: { embeds?: EmbedBuilder[]; content?: string }) => {
+        if (options.content !== undefined) message.content = options.content;
+        if (options.embeds) message.embeds = options.embeds.map((embed) => embed.toJSON());
         return message as unknown as Message;
       }),
     };
@@ -86,18 +93,24 @@ function world() {
     return { post, thread, message, stored: () => fromEmbed(message.embeds[0]) };
   }
 
-  return { ctx, addPost, sendDm };
+  const contexts: GuildContexts = {
+    get: () => ctx, configure: vi.fn(), refresh: vi.fn(),
+    invalidate: vi.fn(() => false), remove: vi.fn(),
+  };
+  return { ctx, contexts, addPost, sendDm };
 }
 
-function command(values: Record<string, string | boolean | null>, thread?: ThreadChannel, subcommand = 'create') {
+function command(values: Record<string, string | boolean | typeof IMAGE | null>, thread?: ThreadChannel, subcommand = 'create') {
   return {
     guildId: 'guild', commandName: 'event',
+    attachmentSizeLimit: 1024,
     isAutocomplete: () => false, isChatInputCommand: () => true,
     isButton: () => false, inGuild: () => true,
     user: { id: ORGANIZER, toString: () => `<@${ORGANIZER}>` },
     channel: thread,
     options: {
       getSubcommand: () => subcommand,
+      getAttachment: (key: string) => typeof values[key] === 'object' ? values[key] : null,
       getString: (key: string) => typeof values[key] === 'string' ? values[key] : null,
       getBoolean: (key: string) => typeof values[key] === 'boolean' ? values[key] : null,
     },
@@ -128,6 +141,149 @@ test.each(['TBD', 'tbd', '  TbD  '])('creates an undated event with when:%s', as
   expect(digest.first()?.embeds[0]?.description).toContain('Date TBD');
 });
 
+test.each([null, 'Trail map'])('create leaves a native image on the forum post with description %s', async (description) => {
+  const { ctx } = world();
+  await handleCreate(command({ title: 'Walk', when: 'TBD', description, image: IMAGE }), ctx);
+  const { message } = vi.mocked(ctx.forum.threads.create).mock.calls[0][0];
+  if (!('embeds' in message)) throw new Error('Expected an event embed');
+  expect(message.content).toBe(description ?? '');
+  expect(message.files).toEqual([{ attachment: IMAGE.url, name: 'event-123.png' }]);
+  const embed = (message.embeds?.[0] as EmbedBuilder).toJSON();
+  expect(embed.image).toBeUndefined();
+  expect(fromEmbed(embed)).toMatchObject({ description, imageUrl: 'attachment://event-123.png' });
+});
+
+test.each([null, 'Meet at the park @everyone <@111> <@&222>', 'https://example.org/map.png'])(
+  'the starter message previews %s without notifying users or roles', async (description) => {
+    const { ctx } = world();
+    await handleCreate(command({ title: 'Walk', when: 'TBD', description }), ctx);
+    const { message } = vi.mocked(ctx.forum.threads.create).mock.calls[0][0];
+    expect(message).toMatchObject({ content: description ?? '', allowedMentions: { parse: [] } });
+  },
+);
+
+test('an image-only preview follows link edits, uploads and removal', async () => {
+  const { ctx, addPost } = world();
+  const { thread, message, stored } = addPost(event());
+  const link = 'https://cdn.discordapp.com/attachments/111/456/map.png?ex=123&hm=456';
+  await handleEdit(command({ description: link }, thread), ctx);
+  expect(message.content).toBe(link);
+  expect(stored().imageUrl).toBe(link);
+  await handleEdit(command({ image: IMAGE }, thread), ctx);
+  expect(message.content).toBe('');
+  expect(stored().imageUrl).toBe('attachment://event-123.png');
+  await handleEdit(command({ 'remove-image': true }, thread), ctx);
+  expect(message.content).toBe('');
+  expect(stored().imageUrl).toBeNull();
+  expect(message.edit).toHaveBeenLastCalledWith(expect.objectContaining({ attachments: [] }));
+});
+
+test('preview text follows edits, cancellation and reinstatement without pinging', async () => {
+  const { ctx, addPost } = world();
+  const { thread, message, stored } = addPost(event({ imageUrl: 'attachment://event-123.png' }));
+  const description = 'Meet @everyone at the gate';
+  await handleEdit(command({ description }, thread), ctx);
+  expect(message.content).toBe(description);
+  await handleCancelConfirm(command({}, thread) as unknown as ButtonInteraction, ctx);
+  expect(message.content).toBe(`~~Walk~~ **CANCELLED**\n${description}`);
+  await handleEdit(command({ description: 'Other gate' }, thread), ctx);
+  expect(message.content).toBe('~~Walk~~ **CANCELLED**\nOther gate');
+  await handleEdit(command({ uncancel: true }, thread), ctx);
+  expect(message.content).toBe('Other gate');
+  expect(stored().imageUrl).toBe('attachment://event-123.png');
+  for (const [edit] of message.edit.mock.calls) {
+    expect(edit).toMatchObject({ allowedMentions: { parse: [] } });
+  }
+});
+
+test('the sweep fills missing previews once and leaves archived or empty posts alone', async () => {
+  const { ctx, addPost } = world();
+  const active = addPost(event({ description: 'Meet @here' }));
+  const archived = addPost(event({ description: 'Old event' }), true);
+  const empty = addPost(event());
+  await sweep(ctx);
+  await sweep(ctx);
+  expect(active.message.edit).toHaveBeenCalledOnce();
+  expect(active.message.edit).toHaveBeenCalledWith({
+    content: 'Meet @here', allowedMentions: { parse: [] },
+  });
+  expect(archived.message.edit).not.toHaveBeenCalled();
+  expect(archived.post.setArchived).not.toHaveBeenCalled();
+  expect(empty.message.edit).not.toHaveBeenCalled();
+});
+
+test('a pasted link becomes the image and leaves the rest of the description intact', async () => {
+  const { ctx, addPost } = world();
+  const url = 'https://media.discordapp.net/attachments/111/123/map.JpEg?ex=123&hm=456';
+  vi.mocked(ctx.forum.threads.create).mockImplementation(async ({ message }) => {
+    if (!('embeds' in message)) throw new Error('Expected an event embed');
+    expect(message.files).toBeUndefined();
+    expect(message.content).toBe('Meet here: Bring water. https://example.org/other.png');
+    return addPost(fromEmbed((message.embeds?.[0] as EmbedBuilder).toJSON())).thread;
+  });
+  const description = `Meet here: ${url} Bring water. https://example.org/other.png`;
+  await handleCreate(command({ title: 'Walk', when: 'TBD', description }), ctx);
+  const [entry] = await rebuildDigest(ctx);
+  expect(entry.event).toMatchObject({
+    description: 'Meet here: Bring water. https://example.org/other.png', imageUrl: url,
+  });
+});
+
+test('the creator can upload, replace and remove just the image without losing the caption', async () => {
+  const { ctx, addPost } = world();
+  const { thread, message, stored } = addPost(event({ description: 'Trail map' }));
+  await handleEdit(command({ image: IMAGE }, thread), ctx);
+  expect(message.edit).toHaveBeenCalledWith(expect.objectContaining({
+    attachments: [], files: [{ attachment: IMAGE.url, name: 'event-123.png' }],
+  }));
+  expect(stored()).toMatchObject({ imageUrl: 'attachment://event-123.png', description: 'Trail map' });
+
+  const url = 'https://example.org/updated.webp';
+  await handleEdit(command({ description: url }, thread), ctx);
+  expect(message.edit).toHaveBeenLastCalledWith(expect.objectContaining({ attachments: [] }));
+  expect(stored()).toMatchObject({ imageUrl: url, description: 'Trail map' });
+  await handleEdit(command({ 'remove-image': true }, thread), ctx);
+  expect(stored()).toMatchObject({ imageUrl: null, description: 'Trail map' });
+  expect(message.embeds[0].image).toBeUndefined();
+});
+
+test('ordinary text and non-image links keep the existing image and its attachment', async () => {
+  const { ctx, addPost } = world();
+  const imageUrl = 'https://cdn.discordapp.com/attachments/111/456/event-123.png?ex=789';
+  const { thread, message, stored } = addPost(event({ imageUrl }));
+  const description = 'See https://example.org/page?file=route.png or https://example.org/walk.pdf';
+  await handleEdit(command({ description }, thread), ctx);
+  expect(stored()).toMatchObject({ description, imageUrl });
+  expect(message.edit.mock.calls[0][0]).toMatchObject({ attachments: undefined, files: undefined });
+});
+
+test.each([
+  [{ image: { ...IMAGE, contentType: 'application/pdf' } }, 'Choose a PNG'],
+  [{ image: { ...IMAGE, size: 1025 } }, 'too large'],
+  [{ image: IMAGE, 'remove-image': true }, 'either a new image'],
+] as const)('invalid image edits leave the post alone (%o)', async (values, error) => {
+  const { ctx, addPost } = world();
+  const { thread, message } = addPost(event());
+  const edit = command(values, thread);
+  await handleEdit(edit, ctx);
+  expect(edit.reply).toHaveBeenCalledWith({ content: expect.stringContaining(error), flags: MessageFlags.Ephemeral });
+  expect(message.edit).not.toHaveBeenCalled();
+});
+
+test('only file uploads need Attach Files in the event forum', async () => {
+  const { ctx } = world();
+  vi.spyOn(ctx.forum, 'permissionsFor').mockReturnValue(new PermissionsBitField(PermissionsBitField.All)
+    .remove([PermissionFlagsBits.Administrator, PermissionFlagsBits.AttachFiles]));
+  const create = command({ title: 'Walk', when: 'TBD', image: IMAGE });
+  await handleCreate(create, ctx);
+  expect(create.reply).toHaveBeenCalledWith({
+    content: expect.stringContaining('Attach Files'), flags: MessageFlags.Ephemeral,
+  });
+  expect(ctx.forum.threads.create).not.toHaveBeenCalled();
+  await handleCreate(command({ title: 'Walk', when: 'TBD', description: 'https://example.org/map.gif' }), ctx);
+  expect(ctx.forum.threads.create).toHaveBeenCalledOnce();
+});
+
 test.each([null, '', '   ', 'asdfqwer'])('rejects blank or unreadable dates: %s', async (when) => {
   const { ctx } = world();
   const interaction = command({ title: 'Walk', when });
@@ -136,6 +292,27 @@ test.each([null, '', '   ', 'asdfqwer'])('rejects blank or unreadable dates: %s'
   expect(interaction.reply).toHaveBeenCalledWith(expect.objectContaining({
     content: expect.stringContaining("Couldn't read"),
   }));
+});
+
+test.each([
+  ['an attendee', ORGANIZER, 0n],
+  ['a moderator', ORGANIZER, PermissionFlagsBits.ManageThreads],
+  ['a moderator when the creator is unknown', null, PermissionFlagsBits.ManageThreads],
+] as const)('rejects /event edit by %s without changing the post or notifying attendees', async (_, organizerId, permissions) => {
+  const { contexts, addPost, sendDm } = world();
+  const { thread, message, post } = addPost(event({ organizerId, cancelled: true }));
+  const edit = command({ title: 'Picnic', uncancel: true, image: IMAGE }, thread, 'edit');
+  Object.assign(edit, { user: { id: ATTENDEE }, memberPermissions: new PermissionsBitField(permissions) });
+
+  await route(edit, config, contexts);
+
+  expect(edit.reply).toHaveBeenCalledWith({
+    content: 'Only the person who created this event can edit it.',
+    flags: MessageFlags.Ephemeral,
+  });
+  expect(message.edit).not.toHaveBeenCalled();
+  expect(post.setName).not.toHaveBeenCalled();
+  expect(sendDm).not.toHaveBeenCalled();
 });
 
 test('can clear a date, schedule it later, and deliver a fresh reminder exactly once', async () => {
@@ -195,29 +372,33 @@ test('the digest keeps active and archived TBD events after scheduled events', a
   expect(body.indexOf('Later')).toBeLessThan(body.indexOf('Undated'));
 });
 
-test.each([false, true])('RSVP updates preserve TBD, recurrence and pause state (paused:%s)', async (paused) => {
-  const { ctx, addPost } = world();
-  const pausedUntil = paused ? new Date(NOW.getTime() + 86_400_000) : null;
-  const { thread, message, stored } = addPost(event({ recurring: schedule(), pausedUntil }));
+test.each([null, new Date('2030-01-02T12:00:00Z'), 'indefinite'] as const)('RSVP updates preserve TBD, recurrence and pause state (%s)', async (pausedUntil) => {
+  const { ctx, contexts, addPost } = world();
+  const imageUrl = 'https://cdn.discordapp.com/attachments/111/456/event-123.png?ex=789';
+  const { thread, message, stored } = addPost(event({ recurring: schedule(), pausedUntil, imageUrl }));
+  message.content = imageUrl;
+  message.embeds.unshift({ image: { url: imageUrl } });
+  const [entry] = await rebuildDigest(ctx);
+  expect(entry.event.title).toBe('Walk');
+  await sweep(ctx);
+  expect(message.edit).not.toHaveBeenCalled();
   const button = {
     ...command({}, thread), guildId: ctx.guild.id, customId: 'rsvp:maybe', message,
     isAutocomplete: () => false, isChatInputCommand: () => false,
     isButton: () => true, inGuild: () => true,
     update: vi.fn(async (options: { embeds: EmbedBuilder[] }) => message.edit(options)),
   } as unknown as ButtonInteraction;
-  const contexts: GuildContexts = {
-    get: () => ctx, configure: vi.fn(), refresh: vi.fn(),
-    invalidate: vi.fn(() => false), remove: vi.fn(),
-  };
   await route(button, config, contexts);
   expect(button.update).toHaveBeenCalledOnce();
+  expect(message.content).toBe(imageUrl);
+  expect(stored().imageUrl).toBe(imageUrl);
   expect(stored().startsAt).toBeNull();
   expect(stored().recurring).toEqual(schedule());
   expect(stored().pausedUntil).toEqual(pausedUntil);
   expect(stored().rsvp.maybe).toEqual([ORGANIZER]);
   expect(stored().rsvp.going).toEqual([ATTENDEE]);
   const digest = await ctx.digestChannel.messages.fetch({ limit: 1 });
-  if (paused) expect(digest.first()?.embeds[0]?.description).not.toContain('Walk');
+  if (pausedUntil) expect(digest.first()?.embeds[0]?.description).not.toContain('Walk');
   else expect(digest.first()?.embeds[0]?.description).toContain('Date TBD');
 });
 
@@ -291,13 +472,9 @@ test('recurring posts remain in the digest after their date, including cancelled
 });
 
 test('pause changes only its own post, survives a restart, and expires automatically', async () => {
-  const { ctx, addPost } = world();
+  const { ctx, contexts, addPost } = world();
   const target = addPost(event({ title: 'Recurring walk', recurring: schedule() }));
   const other = addPost(event({ title: 'Other event', recurring: schedule() }));
-  const contexts: GuildContexts = {
-    get: () => ctx, configure: vi.fn(), refresh: vi.fn(),
-    invalidate: vi.fn(() => false), remove: vi.fn(),
-  };
   const pause = command({ duration: '3d' }, target.thread, 'pause');
   await route(pause, config, contexts);
   const deadline = new Date(NOW.getTime() + 3 * 86_400_000);
@@ -329,6 +506,77 @@ test('pause changes only its own post, survives a restart, and expires automatic
   expect(restoredDigest.first()?.embeds[0]?.description).toContain('Recurring walk');
   expect(recovered.stored().pausedUntil).toBeNull();
   expect(recovered.post.name).toBe('🟢 Recurring walk');
+});
+
+test('omitting duration holds a series across restarts until resume catches up in the same post', async () => {
+  const original = world();
+  const anchor = new Date('2030-01-01T12:30:00Z');
+  const target = original.addPost(event({ startsAt: anchor, recurring: schedule('daily', anchor) }));
+  const pause = command({}, target.thread, 'pause');
+  await route(pause, config, original.contexts);
+  expect(pause.editReply).toHaveBeenCalledWith({ content: expect.stringContaining('/event resume') });
+  expect(target.post.name).toBe('🟡 Walk');
+  await sweep(original.ctx);
+  expect(target.post.send).not.toHaveBeenCalled();
+  await handleEdit(command({ description: 'Bring water' }, target.thread), original.ctx);
+  expect(target.stored().pausedUntil).toBe('indefinite');
+
+  vi.setSystemTime(new Date('2035-01-01T18:00:00Z'));
+  const restarted = world();
+  const recovered = restarted.addPost(fromEmbed(JSON.parse(JSON.stringify(target.message.embeds[0]))), true);
+  await sweep(restarted.ctx);
+  expect(recovered.stored().startsAt).toEqual(anchor);
+  expect(recovered.post.setArchived).not.toHaveBeenCalled();
+  const digest = await restarted.ctx.digestChannel.messages.fetch({ limit: 1 });
+  expect(digest.first()?.embeds[0]?.description).not.toContain('Walk');
+
+  const resume = command({}, recovered.thread, 'resume');
+  await route(resume, config, restarted.contexts);
+  expect(resume.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+  expect(recovered.post.archived).toBe(false);
+  expect(recovered.post.name).toBe('🟢 Walk');
+  expect(recovered.stored().pausedUntil).toBeNull();
+  expect(recovered.stored().startsAt).toEqual(new Date('2035-01-02T12:30:00Z'));
+  expect(recovered.stored().rsvp).toEqual(target.stored().rsvp);
+  expect(recovered.post.send).not.toHaveBeenCalled();
+  const restored = await restarted.ctx.digestChannel.messages.fetch({ limit: 1 });
+  expect(restored.first()?.embeds[0]?.description).toContain('Walk');
+});
+
+test('a one-off can switch pause modes and resume before a timed pause expires', async () => {
+  const { ctx, addPost } = world();
+  const target = addPost(event({ startsAt: NOW, pausedUntil: new Date('2030-01-02T12:00:00Z') }));
+  await handlePause(command({ duration: ' Indefinitely ' }, target.thread), ctx);
+  vi.setSystemTime(new Date('2030-02-01T12:00:00Z'));
+  await sweep(ctx);
+  expect(target.stored().pausedUntil).toBe('indefinite');
+  expect(target.post.setArchived).not.toHaveBeenCalled();
+  await handlePause(command({ duration: '2h' }, target.thread), ctx);
+  expect(target.stored().pausedUntil).toEqual(new Date('2030-02-01T14:00:00Z'));
+  await handleResume(command({}, target.thread), ctx);
+  expect(target.stored().pausedUntil).toBeNull();
+  expect(target.post.name).toBe('⚫ Walk');
+  const digest = await ctx.digestChannel.messages.fetch({ limit: 1 });
+  expect(digest.first()?.embeds[0]?.description).not.toContain('Walk');
+});
+
+test('resume requires the organizer or Manage Threads, preserves cancellation and ignores a second resume', async () => {
+  const { ctx, addPost } = world();
+  const target = addPost(event({ pausedUntil: 'indefinite', cancelled: true }));
+  const resume = command({}, target.thread);
+  Object.assign(resume, { user: { id: 'outsider' }, memberPermissions: new PermissionsBitField() });
+  await handleResume(resume, ctx);
+  expect(resume.reply).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('Only the organizer') }));
+  expect(target.message.edit).not.toHaveBeenCalled();
+  Object.assign(resume, { memberPermissions: new PermissionsBitField(PermissionFlagsBits.ManageThreads) });
+  await handleResume(resume, ctx);
+  expect(target.stored().pausedUntil).toBeNull();
+  expect(target.post.name).toBe('🔴 Walk — CANCELLED');
+  expect(resume.editReply).toHaveBeenCalledWith({ content: expect.stringContaining('still cancelled') });
+  const again = command({}, target.thread);
+  await handleResume(again, ctx);
+  expect(again.reply).toHaveBeenCalledWith(expect.objectContaining({ flags: MessageFlags.Ephemeral }));
+  expect(target.message.edit).toHaveBeenCalledOnce();
 });
 
 test.each([

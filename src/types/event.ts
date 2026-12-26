@@ -18,18 +18,19 @@ export type Rsvp = Record<RsvpChoice, string[]>;
  * `organizerId` is nullable because it's parsed out of the footer, and a footer we can't
  * read is still an event we have to render.
  * `startsAt` is null for an explicit TBD date, which has no instant to remind or archive against.
- * A pause stores a deadline so it can expire after a restart without a process-local timer.
+ * A pause lasts until its deadline or, for 'indefinite', until someone resumes the event.
  */
 export interface Event {
   title: string;
   description: string | null;
+  imageUrl: string | null;
   startsAt: Date | null;
   where: string | null;
   organizerId: string | null;
   reminded: boolean;
   cancelled: boolean;
   recurring: Recurrence | null;
-  pausedUntil: Date | null;
+  pausedUntil: Date | 'indefinite' | null;
   rsvp: Rsvp;
 }
 

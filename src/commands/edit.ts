@@ -2,21 +2,22 @@
  * `/event edit` — changes any field on an existing event, and un-cancels one.
  *
  * The cancellation helpers come from `./cancel.ts`: `uncancel:` undoes what that file did, and
- * has to render the banner and word the DM identically or the two flows drift.
+ * has to word the DM identically or the two flows drift.
  */
 import { MessageFlags, TimestampStyles, escapeMarkdown, time } from 'discord.js';
 import type { ChatInputCommandInteraction, SlashCommandSubcommandBuilder } from 'discord.js';
 import { rebuildDigest } from '../digest.ts';
-import { ensureOpen, isPaused, notifyRecipients, rsvpRow, threadName, toEmbed } from '../event.ts';
-import { isRecurrenceFrequency, nextOccurrence, RECURRENCE_CHOICES } from '../recurrence.ts';
+import { advanceIfDue, ensureOpen, forumPreview, notifyRecipients, rsvpRow, threadName, toEmbed } from '../event.ts';
+import { isRecurrenceFrequency, RECURRENCE_CHOICES } from '../recurrence.ts';
 import type { Ctx } from '../types/config.ts';
-import { cancelledBanner, deliveryNotes, notifyAttendees } from './cancel.ts';
+import { deliveryNotes, notifyAttendees } from './cancel.ts';
+import { imageOption, parseDescription } from './description.ts';
 import { content, ephemeral, parseTimeZone, parseWhen, resolveEvent } from './shared.ts';
 
 export const editSubcommand = (sub: SlashCommandSubcommandBuilder) =>
   sub
     .setName('edit')
-    .setDescription("Edit this event (run inside the event's thread)")
+    .setDescription("Edit an event you created (run inside the event's thread)")
     .addStringOption((o) => o.setName('title').setDescription('New name').setMaxLength(100))
     .addStringOption((o) =>
       o
@@ -31,7 +32,9 @@ export const editSubcommand = (sub: SlashCommandSubcommandBuilder) =>
         .setMaxLength(1024)
         .setAutocomplete(true),
     )
-    .addStringOption((o) => o.setName('description').setDescription('New description'))
+    .addStringOption((o) => o.setName('description').setDescription('New description, a direct image link, or both'))
+    .addAttachmentOption(imageOption)
+    .addBooleanOption((o) => o.setName('remove-image').setDescription('Remove the event image'))
     .addStringOption((o) =>
       o
         .setName('timezone')
@@ -54,11 +57,18 @@ export async function handleEdit(interaction: ChatInputCommandInteraction, ctx: 
   const title = interaction.options.getString('title');
   const when = interaction.options.getString('when');
   const where = interaction.options.getString('where');
-  const description = interaction.options.getString('description');
+  const details = parseDescription(interaction, ctx);
+  if (typeof details === 'string') return interaction.reply(ephemeral(details));
+  const { description, imageUrl, files } = details;
+  const removeImage = interaction.options.getBoolean('remove-image') ?? false;
+  if (removeImage && imageUrl) {
+    return interaction.reply(ephemeral('Choose either a new image or `remove-image: True`.'));
+  }
+  const changeImage = removeImage || imageUrl !== null;
   const frequency = interaction.options.getString('recurring');
   // `uncancel: False` is nothing to change, same as leaving it out.
   const uncancel = interaction.options.getBoolean('uncancel') ?? false;
-  if (!title && !when && !where && !description && !uncancel && frequency === null) {
+  if (!title && !when && !where && !description && !changeImage && !uncancel && frequency === null) {
     return interaction.reply(ephemeral('Nothing to change — pass at least one option.'));
   }
   if (uncancel && !event.cancelled) {
@@ -93,27 +103,25 @@ export async function handleEdit(interaction: ChatInputCommandInteraction, ctx: 
   if (title) event.title = title;
   if (where) event.where = where;
   if (description) event.description = description;
+  if (changeImage) event.imageUrl = imageUrl;
   // Clearing the marker is the whole of un-cancelling: every render below already asks
   // `event.cancelled` what to draw, so the banner, buttons, colour and name follow.
   if (uncancel) {
     event.cancelled = false;
-    if (event.recurring && event.startsAt && event.startsAt.getTime() <= Date.now() && !isPaused(event)) {
-      const next = nextOccurrence(event.recurring, new Date());
-      if (next) {
-        // The reinstatement DM must quote the next date rather than the cancelled one in the past.
-        event.startsAt = next;
-        event.reminded = false;
-      }
-    }
+    // The reinstatement DM needs the next date even if the sweep hasn't run yet.
+    advanceIfDue(event);
   }
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   await ensureOpen(thread);
   // A cancelled event keeps its banner and stays button-less through an edit.
   await message.edit({
-    content: event.cancelled ? cancelledBanner(event) : '',
+    ...forumPreview(event),
     embeds: [toEmbed(event)],
     components: event.cancelled ? [] : [rsvpRow()],
+    // Omit attachments to keep the existing upload. A replacement must drop the old file.
+    attachments: changeImage ? [] : undefined,
+    files,
   });
   // Rename on any drift, not just a new title: un-cancelling has to take the marker off the
   // post name and turn the dot back to green, and a new `when:` can move the dot on its own.

@@ -22,11 +22,11 @@ privileged intents are needed — leave all three toggles off.
 Replace `YOUR_APP_ID` and open:
 
 ```
-https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot%20applications.commands&permissions=2252126231284736
+https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot%20applications.commands&permissions=2252126231317504
 ```
 
 That grants View Channel, Send Messages, Send Messages in Threads, Create Public Threads, Manage
-Threads, **Pin Messages**, Embed Links, and Read Message History.
+Threads, **Pin Messages**, Embed Links, Attach Files, and Read Message History.
 
 Pin Messages is its own permission now — Discord split it out of Manage Messages, and the current
 pins endpoint only accepts the new one. If the log says it can't pin the digest, this is why.
@@ -97,13 +97,40 @@ available. Each sweep checks the selected channels too.
 | Command | Notes |
 |---|---|
 | `/setup forum: digest:` | Requires Manage Server. Selects both channels for this server, validates permissions and saves setup in SQLite. Run it again to change the selection. |
-| `/event create title: when: [where:] [description:] [timezone:] [recurring:]` | `when` takes what you'd say out loud and previews the resolved time as you type; use `TBD` for a date still to be decided. `timezone` accepts a city (`Berlin`), an abbreviation (`PST`) or a full IANA name, and defaults to `DEFAULT_TZ`. Optional `recurring` choices: `daily`, `weekly`, `bi-weekly`, `monthly`. |
-| `/event edit [title:] [when:] [where:] [description:] [timezone:] [uncancel:] [recurring:]` | Run it **inside the event's thread**. Organizer or anyone with Manage Threads. Set `when:TBD` to clear a date, or supply a time to schedule an undated event. `recurring` changes the cadence; `none` stops repeating. `uncancel: True` brings a cancelled event back. |
+| `/event create title: when: [where:] [description:] [image:] [timezone:] [recurring:]` | `when` takes what you'd say out loud and previews the resolved time as you type; use `TBD` for a date still to be decided. `timezone` accepts a city (`Berlin`), an abbreviation (`PST`) or a full IANA name, and defaults to `DEFAULT_TZ`. Optional `recurring` choices: `daily`, `weekly`, `bi-weekly`, `monthly`. |
+| `/event edit [title:] [when:] [where:] [description:] [image:] [remove-image:] [timezone:] [uncancel:] [recurring:]` | Run it **inside the event's thread**. Only the event creator can edit it. Set `when:TBD` to clear a date, or supply a time to schedule an undated event. `recurring` changes the cadence; `none` stops repeating. `uncancel: True` brings a cancelled event back. |
 | `/event cancel` | Run it **inside the event's thread**. Asks you to confirm, then marks the post CANCELLED and DMs everyone who RSVP'd. |
-| `/event pause duration:` | Run it **inside the event's thread**. Organizer or anyone with Manage Threads. Hides only that post from the digest for `30m`, `2h`, `3d`, `1 week`, etc., then the pause expires automatically. |
+| `/event pause [duration:]` | Run it **inside the event's thread**. Organizer or anyone with Manage Threads. Omit the duration to pause indefinitely, or give a duration such as `30m`, `2h`, `3d` or `1 week`. |
+| `/event resume` | Run it **inside the event's thread**. Organizer or anyone with Manage Threads. Ends an indefinite or timed pause immediately. |
 
 Times are stored as an instant and rendered with Discord's own timestamp markup, so everyone reads
 them in their own local timezone.
+
+## Forum previews and event images
+
+The forum list gets a preview from the opening message. When an event has a description,
+the bot puts up to 200 characters above the embed, where Discord can use them for the preview.
+The full description stays in the embed. Mentions in the preview don't ping anyone.
+The next sweep fills in missing previews on open events without reopening archived posts.
+
+Uploaded images stay attached to the opening message so Discord can use them as forum
+thumbnails. For an image link without a description, the bot also puts the link in the
+opening message for Discord to preview. The forum layout and client decide how the image
+appears. With neither text nor an image, the bot leaves the preview empty.
+
+Paste a direct image link into `description:` on create or edit, with or without text.
+For example, `/event edit description:Meet at the north gate https://example.org/map.png`
+shows “Meet at the north gate” and displays the map below the event details. The first
+space-separated HTTP or HTTPS link ending in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`
+becomes the image. Query strings are fine. Other links stay in the text.
+
+For a screenshot or file, select `image:` and paste it if your Discord client supports it,
+or use the file picker. The bot copies the upload to the event post, so it needs **Attach Files**
+in the event forum for uploads. Text and image links work without that permission.
+An upload takes precedence over links and leaves the description as written.
+
+Each event has one image. Editing just the text keeps the image, and adding just an image keeps
+the text. A new image replaces the old one. Use `/event edit remove-image:True` to take it off.
 
 ## Times
 
@@ -222,23 +249,21 @@ still archive a quiet post; the bot searches every archive page and reopens the 
 next occurrence needs updating. Cancelled recurring posts stay listed, struck through, and don't
 advance until reinstated.
 
-To take a post out of the digest temporarily, run this **inside that post**:
+To hide an event from the digest, run `/event pause` **inside its thread**. The post shows
+**Paused indefinitely** until you run `/event resume`. Only the organizer or someone with
+**Manage Threads** can pause or resume a post. Both commands work on one-off and recurring events.
 
-```
-/event pause duration:3d
-```
+For a timed pause, use `/event pause duration:3d`. The post shows **Paused until** with the
+deadline. Durations accept minutes, hours, days or weeks, including decimals such as `1.5h`.
+A day means 24 hours. Running pause again replaces either kind of pause, and a new duration
+counts from now. You can also end a timed pause early with `/event resume`.
 
-Only the organizer or someone with **Manage Threads** can pause it. There is no target-channel
-option: the command changes only the event post it's run in, within this server's configured
-forum. It also works on one-off events. Durations accept minutes, hours, days or weeks, including
-decimals such as `1.5h`; a day means 24 hours. Running pause again replaces the deadline from now.
-
-Pausing hides the entry immediately, adds **Paused until** to its post and turns its status dot
-yellow. It leaves RSVPs intact and suppresses reminders and date advancement during the pause.
-Both the schedule and exact pause deadline live in the event embed, so restarts don't lose them.
-Once the deadline passes, the next sweep catches up to the next future occurrence and restores
-the recurring post to the digest, normally within ten minutes or on startup. A paused one-off
-returns if it still meets the normal date cutoff. Cancelled posts keep their red status while paused.
+Pausing hides the entry immediately and turns its status dot yellow. RSVPs stay intact while
+reminders and date advancement stop. The embed stores the pause, so it survives restarts.
+On resume, a recurring event skips missed dates and returns to the digest with its next occurrence.
+When a timer expires, the next sweep does this automatically, normally within ten minutes or on
+startup. A one-off returns if it still meets the normal date cutoff. Cancelled posts stay red,
+and ending a pause leaves the cancellation in place.
 
 ## Post status
 
@@ -278,9 +303,9 @@ marks it. The digest catches up a second later, since the bot watches for thread
 than waiting for the sweep. Archiving does *not* cancel: archived posts stay in the digest on
 purpose, since an event nobody chats in shouldn't vanish.
 
-The post shows its organizer in the embed. Only the organizer or someone with Manage Threads can
-edit, cancel or pause. The *bot* authors every event post, so Discord's own "delete post" is mod-only
-here — which is why cancelling is a command.
+Only the person listed under **Created by** can edit the event or undo a cancellation.
+The creator and anyone with **Manage Threads** can cancel, pause or resume it. The *bot* authors
+every event post, so Discord's own "delete post" is mod-only here — which is why cancelling is a command.
 
 ## Development
 
@@ -312,9 +337,10 @@ between servers. Discord I/O is stubbed; the suite makes no network calls.
 | `src/event.ts` | The model: embed codec, forum listing, RSVP rules, the status rule |
 | `src/digest.ts` | Renders the digest and edits the pin in place |
 | `src/interactions.ts` | Assembles `/event` from `src/commands/`, routes interactions, owns the RSVP buttons and autocomplete |
-| `src/commands/create.ts` · `edit.ts` · `cancel.ts` · `pause.ts` | One file per subcommand: its slice of the `/event` definition beside the handler that serves it. `cancel.ts` also owns the confirm button and the DMs |
+| `src/commands/create.ts` · `edit.ts` · `cancel.ts` · `pause.ts` · `resume.ts` | Each file pairs its `/event` subcommand definition with its handler. `cancel.ts` also owns the confirm button and the DMs |
 | `src/commands/setup.ts` | Defines `/setup`, checks Manage Server and confirms the saved channel selection |
-| `src/commands/shared.ts` | What more than one subcommand needs: reply shapes, `when:`/`timezone:` parsing, the organizer-or-mod guard |
+| `src/commands/description.ts` | Handles image uploads and direct image links in event descriptions |
+| `src/commands/shared.ts` | What more than one subcommand needs: reply shapes, `when:`/`timezone:` parsing, permission checks for each event command |
 | `src/places.ts` | Address lookup for `where:` — Photon adapter and label formatting |
 | `src/time.ts` | Wall clock + IANA zone → instant, DST-correct. Also the loose `when:` parser and the one place a 12-hour string is built |
 | `src/types/` | Shapes that cross module boundaries, one file per concern. Declarations only, so it erases at compile time. A type with one consumer stays next to it |
@@ -360,6 +386,7 @@ Not commitments — what's worth doing next, and what's already landed.
 
 | Status | Change | The finding, and what it costs |
 |:---:|---|---|
+| ✅ | **Indefinite pauses** | `/event pause` hides a post until `/event resume`, which can also end a timed pause early. An absent deadline used to mean the event was active. One explicit `paused:indefinite` footer marker keeps those states distinct across restarts. Resuming a series uses the sweep's calendar rules so the digest never has to show a missed date first. |
 | ✅ | **Recurring posts and timed pauses** | Optional `daily`, `weekly`, `bi-weekly` or `monthly` advances the same post to its next occurrence; `/event pause duration:3d` hides only the post it's run in until the deadline expires. The finding: fixed millisecond intervals drift across daylight saving, and advancing from February's clamped date loses a January 31 anchor. Costs: cadence, timezone and original date stored in the embed, calendar arithmetic with month-end clamping, full archive discovery, and one sweep of up to ten minutes before rollover or pause recovery. RSVPs carry over, reminders reset, and restarts jump over missed occurrences. Old boolean records need an explicit cadence selection. |
 | ✅ | **TBD event dates** | `when:TBD` creates an undated event or clears an existing date; an ordinary `when:` schedules it later. The finding: the start time also drives the embed codec, digest order, status and sweep, so accepting one extra word in the slash command wasn't enough. Costs: a nullable start time stored as an explicit **When: TBD** field, undated events listed after scheduled ones, and reminders and timed archiving held until a date exists. Date changes reset the reminder marker. |
 | ✅ | **Run across servers without env IDs** | Global commands and a separate context for each server, with `/setup forum: digest:` choosing both channels explicitly. The finding: channel names cannot tell you which forum an admin intended, and in-memory setup disappears with the container. One SQLite `guild_config` table stores channel IDs by guild; an external Docker volume with an explicit name carries it across container replacement, project renames and `docker compose down -v`. Costs: create the volume once on a new host, Manage Server for setup, Pin Messages for the digest, a one-time scan to migrate old pinned setup records, and one channel fetch per server per sweep. Every event command and button stays blocked until both channels are configured. Back up the volume and copy its database when moving hosts. |

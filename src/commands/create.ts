@@ -7,11 +7,12 @@
 import { MessageFlags, ThreadAutoArchiveDuration, TimestampStyles, time } from 'discord.js';
 import type { ChatInputCommandInteraction, SlashCommandSubcommandBuilder } from 'discord.js';
 import { rebuildDigest } from '../digest.ts';
-import { rsvpRow, threadName, toEmbed } from '../event.ts';
+import { forumPreview, rsvpRow, threadName, toEmbed } from '../event.ts';
 import { isRecurrenceFrequency, RECURRENCE_CHOICES } from '../recurrence.ts';
 import { formatWhen } from '../time.ts';
 import type { Ctx } from '../types/config.ts';
 import type { Event } from '../types/event.ts';
+import { imageOption, parseDescription } from './description.ts';
 import { content, ephemeral, parseWhen } from './shared.ts';
 
 export const createSubcommand = (sub: SlashCommandSubcommandBuilder) =>
@@ -35,7 +36,8 @@ export const createSubcommand = (sub: SlashCommandSubcommandBuilder) =>
         .setMaxLength(1024)
         .setAutocomplete(true),
     )
-    .addStringOption((o) => o.setName('description').setDescription('What is this event?'))
+    .addStringOption((o) => o.setName('description').setDescription('Event details, a direct image link, or both'))
+    .addAttachmentOption(imageOption)
     .addStringOption((o) =>
       o
         .setName('timezone')
@@ -73,13 +75,16 @@ export async function handleCreate(interaction: ChatInputCommandInteraction, ctx
     );
   }
 
+  const details = parseDescription(interaction, ctx);
+  if (typeof details === 'string') return interaction.reply(ephemeral(details));
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
   // `title` and `when` are required options, so Discord guarantees they're present — the
   // second argument to getString says so, and hands back a string instead of string | null.
   const event: Event = {
     title: interaction.options.getString('title', true),
-    description: interaction.options.getString('description'),
+    description: details.description,
+    imageUrl: details.imageUrl,
     where: interaction.options.getString('where'),
     startsAt: parsed.startsAt,
     organizerId: interaction.user.id,
@@ -93,7 +98,12 @@ export async function handleCreate(interaction: ChatInputCommandInteraction, ctx
   const thread = await ctx.forum.threads.create({
     name: threadName(event),
     autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek,
-    message: { embeds: [toEmbed(event)], components: [rsvpRow()] },
+    message: {
+      ...forumPreview(event),
+      embeds: [toEmbed(event)],
+      components: [rsvpRow()],
+      files: details.files,
+    },
   });
 
   await rebuildDigest(ctx);

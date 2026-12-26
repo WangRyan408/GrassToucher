@@ -68,7 +68,7 @@ export function parseWhen(
 
 /**
  * The guard in-thread commands share: is this one of our events, and may this person
- * act on it? Kept in one place so edit, cancel and pause agree on who can change a post.
+ * act on it? Only the creator can edit, including undoing a cancellation.
  *
  * Returns the entry, or the complaint to show — same reason as `parseWhen`. The thread comes
  * off the interaction rather than being passed in: every caller passed `interaction.channel`.
@@ -76,7 +76,7 @@ export function parseWhen(
 export async function resolveEvent(
   interaction: ChatInputCommandInteraction | ButtonInteraction,
   ctx: Ctx,
-  verb: string,
+  verb: 'edit' | 'cancel' | 'pause' | 'resume',
 ): Promise<EventEntry | string> {
   const thread = interaction.channel;
   if (!thread?.isThread() || thread.parentId !== ctx.forum.id) {
@@ -86,10 +86,8 @@ export async function resolveEvent(
   const entry = await readEvent(thread, ctx.client.user.id);
   if (!entry) return "This thread isn't a GrassToucher event.";
 
-  const isOrganizer = entry.event.organizerId === interaction.user.id;
-  const isMod = interaction.memberPermissions?.has(PermissionFlagsBits.ManageThreads);
-  if (!isOrganizer && !isMod) {
-    return `Only the organizer (or a mod) can ${verb} this event.`;
-  }
-  return entry;
+  if (entry.event.organizerId === interaction.user.id) return entry;
+  if (verb === 'edit') return 'Only the person who created this event can edit it.';
+  if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageThreads)) return entry;
+  return `Only the organizer (or a mod) can ${verb} this event.`;
 }

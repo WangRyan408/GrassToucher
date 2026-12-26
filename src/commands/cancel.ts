@@ -4,7 +4,7 @@
  * The button handler lives here rather than with the router because it is the second half of
  * this one command: it re-runs the same authorization and writes the same banner.
  *
- * `edit.ts` imports the three notification helpers below, which is the honest shape of
+ * `edit.ts` imports the notification helpers below, which is the honest shape of
  * un-cancelling — it undoes what this file did, and has to word the DM the same way.
  */
 import {
@@ -24,7 +24,7 @@ import type {
   User,
 } from 'discord.js';
 import { rebuildDigest } from '../digest.ts';
-import { ensureOpen, notifyRecipients, threadName, toEmbed } from '../event.ts';
+import { ensureOpen, forumPreview, notifyRecipients, threadName, toEmbed } from '../event.ts';
 import type { Ctx } from '../types/config.ts';
 import type { Event } from '../types/event.ts';
 import { tryCatch } from '../utils/tryCatch.ts';
@@ -35,9 +35,6 @@ export const CANCEL_ID = 'cancel';
 
 export const cancelSubcommand = (sub: SlashCommandSubcommandBuilder) =>
   sub.setName('cancel').setDescription("Cancel this event (run inside the event's thread)");
-
-/** The only place in a forum post where strikethrough actually renders. */
-export const cancelledBanner = (event: Event) => `~~${escapeMarkdown(event.title)}~~ **CANCELLED**`;
 
 /**
  * DM everyone who might have turned up, either way the plan changed. Best effort on
@@ -134,7 +131,7 @@ export async function handleCancelConfirm(interaction: ButtonInteraction, ctx: C
 
   await ensureOpen(thread); // Archived threads reject edits and renames.
   await message.edit({
-    content: cancelledBanner(cancelled),
+    ...forumPreview(cancelled),
     embeds: [toEmbed(cancelled)],
     components: [], // RSVPing to a cancelled event is meaningless.
   });

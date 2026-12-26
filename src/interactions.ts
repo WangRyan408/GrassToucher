@@ -16,10 +16,11 @@ import { CANCEL_ID, cancelSubcommand, handleCancel, handleCancelConfirm } from '
 import { createSubcommand, handleCreate } from './commands/create.ts';
 import { editSubcommand, handleEdit } from './commands/edit.ts';
 import { handlePause, pauseSubcommand } from './commands/pause.ts';
+import { handleResume, resumeSubcommand } from './commands/resume.ts';
 import { handleSetup, setupCommand } from './commands/setup.ts';
 import { ephemeral } from './commands/shared.ts';
 import { rebuildDigest } from './digest.ts';
-import { CHOICES, applyRsvp, ensureOpen, fromEmbed, isOurs, rsvpRow, toEmbed } from './event.ts';
+import { CHOICES, applyRsvp, ensureOpen, eventEmbed, fromEmbed, rsvpRow, toEmbed } from './event.ts';
 import { searchPlaces } from './places.ts';
 import { resolveTimeZone, searchTimeZones, searchWhen } from './time.ts';
 import type { Config, Ctx } from './types/config.ts';
@@ -37,6 +38,7 @@ export const commands = [
     .addSubcommand(editSubcommand)
     .addSubcommand(cancelSubcommand)
     .addSubcommand(pauseSubcommand)
+    .addSubcommand(resumeSubcommand)
     .toJSON(),
   setupCommand,
 ];
@@ -68,9 +70,10 @@ async function handleRsvp(interaction: ButtonInteraction, ctx: Ctx) {
   }
   const choice = interaction.customId.split(':')[1];
   if (!isChoice(choice)) return;
-  if (!isOurs(interaction.message, ctx.client.user.id)) return;
+  const embed = eventEmbed(interaction.message, ctx.client.user.id);
+  if (!embed) return;
 
-  const event = fromEmbed(interaction.message.embeds[0]);
+  const event = fromEmbed(embed);
   // Cancelling strips the buttons, but a stale client can still send the click — and
   // answering it would put the whole row back on a cancelled event.
   if (event.cancelled) return interaction.reply(ephemeral('That event was cancelled.'));
@@ -175,6 +178,7 @@ export async function route(
     if (sub === 'edit') return handleEdit(interaction, ctx);
     if (sub === 'cancel') return handleCancel(interaction, ctx);
     if (sub === 'pause') return handlePause(interaction, ctx);
+    if (sub === 'resume') return handleResume(interaction, ctx);
     return;
   }
   if (interaction.isButton()) {

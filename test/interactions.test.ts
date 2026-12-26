@@ -23,6 +23,7 @@ function interaction(guildId: string | null, commandName = 'event', subcommand =
     memberPermissions: new PermissionsBitField(PermissionFlagsBits.ManageGuild),
     options: {
       getSubcommand: () => subcommand,
+      getAttachment: () => null,
       getString: (name: string) => values[name] ?? null,
       getBoolean: () => null,
       getChannel: (name: string) => ({ id: name === 'forum' ? '111' : '222' }),
@@ -65,7 +66,7 @@ test('global setup requires both typed channel choices and Manage Server', () =>
   expect(commands.find((command) => command.name === 'event')!.default_member_permissions).toBeUndefined();
 });
 
-test('event create offers four optional recurrence choices and pause has only a required duration', () => {
+test('event create offers four recurrence choices, pause takes an optional duration and resume takes no options', () => {
   const command = commands.find((command) => command.name === 'event')!;
   expect(command.options).toEqual(expect.arrayContaining([
     expect.objectContaining({ name: 'create', options: expect.arrayContaining([
@@ -74,9 +75,19 @@ test('event create offers four optional recurrence choices and pause has only a 
       }),
     ]) }),
     expect.objectContaining({ name: 'pause', options: [
-      expect.objectContaining({ name: 'duration', type: ApplicationCommandOptionType.String, required: true }),
+      expect.objectContaining({ name: 'duration', type: ApplicationCommandOptionType.String, required: false }),
     ] }),
+    expect.objectContaining({ name: 'resume', options: [] }),
   ]));
+});
+
+test.each(['create', 'edit'])('%s accepts a text description and an optional image upload', (name) => {
+  const command = commands.find((command) => command.name === 'event')!;
+  expect(command.options).toContainEqual(expect.objectContaining({ name, options: expect.arrayContaining([
+    expect.objectContaining({ name: 'description', type: ApplicationCommandOptionType.String, required: false }),
+    expect.objectContaining({ name: 'image', type: ApplicationCommandOptionType.Attachment, required: false,
+      file_types: expect.arrayContaining(['.png', '.jpg', '.jpeg', '.gif', '.webp']) }),
+  ]) }));
 });
 
 test('each configured server creates events and updates its own digest', async () => {
@@ -98,7 +109,7 @@ test('each configured server creates events and updates its own digest', async (
   }));
 });
 
-test.each(['create', 'edit', 'cancel', 'pause'])('%s is blocked until both channels are configured', async (subcommand) => {
+test.each(['create', 'edit', 'cancel', 'pause', 'resume'])('%s is blocked until both channels are configured', async (subcommand) => {
   const command = interaction('unconfigured', 'event', subcommand);
   await route(command, config, controls());
   expect(command.reply).toHaveBeenCalledWith({ content: SETUP_REQUIRED, flags: MessageFlags.Ephemeral });

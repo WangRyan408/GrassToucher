@@ -1,7 +1,8 @@
 import { TimestampStyles, time } from 'discord.js';
 import { updateDigest } from './digest.ts';
-import { embedColor, ensureOpen, isPaused, listEvents, threadName, toEmbed } from './event.ts';
-import { nextOccurrence } from './recurrence.ts';
+import {
+  advanceIfDue, embedColor, ensureOpen, eventEmbed, forumPreview, isPaused, listEvents, threadName, toEmbed,
+} from './event.ts';
 import type { Ctx } from './types/config.ts';
 
 /**
@@ -21,20 +22,11 @@ export async function sweep(ctx: Ctx) {
   const graceMs = ctx.config.archiveGraceHours * 3_600_000;
 
   for (const { thread, message, event } of entries) {
-    const pauseExpired = event.pausedUntil !== null && event.pausedUntil.getTime() <= now;
+    const pauseExpired = event.pausedUntil !== null && !isPaused(event, now);
     if (pauseExpired) event.pausedUntil = null;
-    let changed = pauseExpired;
-    if (event.recurring && !event.cancelled && !isPaused(event) &&
-      event.startsAt && event.startsAt.getTime() <= now) {
-      const next = nextOccurrence(event.recurring, new Date(now));
-      if (next) {
-        // Catch up in one edit; missed occurrences must not produce a burst of old reminders.
-        await ensureOpen(thread);
-        event.startsAt = next;
-        event.reminded = false;
-        changed = true;
-      }
-    }
+    const advanced = advanceIfDue(event, now);
+    if (advanced) await ensureOpen(thread);
+    let changed = pauseExpired || advanced;
     const untilStart = event.startsAt ? event.startsAt.getTime() - now : null;
 
     if (
@@ -56,10 +48,15 @@ export async function sweep(ctx: Ctx) {
     // fight itself every ten minutes. An archived post keeps the dot it went in with — which
     // is the one this block set on the way out, since a post is still open when it gets here.
     if (!thread.archived) {
+      // Older posts have only an embed. Fill the empty preview once without reopening archives.
+      const preview = !message.content && !event.cancelled ? forumPreview(event) : null;
       // Compare against what toEmbed and threadName would pick, not fixed constants: a
       // cancelled event stays red forever, and a mismatched test here re-renders every sweep.
-      if (changed || message.embeds[0]?.color !== embedColor(event)) {
-        await message.edit({ embeds: [toEmbed(event)] }); // Re-renders grey now it's past.
+      if (changed || eventEmbed(message, ctx.client.user.id)?.color !== embedColor(event)) {
+        await message.edit({ ...preview, embeds: [toEmbed(event)] });
+      } else if (preview?.content) {
+        // A preview-only edit shouldn't overwrite an RSVP that arrived since the read.
+        await message.edit(preview);
       }
       const name = threadName(event);
       if (thread.name !== name) await thread.setName(name);

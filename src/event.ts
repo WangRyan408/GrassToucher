@@ -4,10 +4,11 @@ import {
   ButtonStyle,
   EmbedBuilder,
   TimestampStyles,
+  escapeMarkdown,
   time,
 } from 'discord.js';
 import type { APIEmbed, Embed, ForumChannel, Message, ThreadChannel } from 'discord.js';
-import { isRecurrenceFrequency, recurrenceLabel } from './recurrence.ts';
+import { isRecurrenceFrequency, nextOccurrence, recurrenceLabel } from './recurrence.ts';
 import { isValidTimeZone } from './time.ts';
 import type { Event, EventEntry, RsvpChoice } from './types/event.ts';
 import { tryCatch } from './utils/tryCatch.ts';
@@ -64,8 +65,20 @@ const readIds = (value: string) => [...value.matchAll(/<@!?(\d+)>/g)].map((m) =>
 
 type EventStatus = 'upcoming' | 'past' | 'cancelled' | 'paused';
 
-export const isPaused = (event: Event): boolean =>
-  event.pausedUntil !== null && event.pausedUntil.getTime() > Date.now();
+export const isPaused = (event: Event, now = Date.now()): boolean =>
+  event.pausedUntil === 'indefinite' || (event.pausedUntil !== null && event.pausedUntil.getTime() > now);
+
+/** A resume or reinstatement can expose a missed occurrence before the next sweep. */
+export function advanceIfDue(event: Event, now = Date.now()): boolean {
+  if (!event.recurring || event.cancelled || isPaused(event, now) ||
+    !event.startsAt || event.startsAt.getTime() > now) return false;
+
+  const next = nextOccurrence(event.recurring, new Date(now));
+  if (!next) return false;
+  event.startsAt = next;
+  event.reminded = false;
+  return true;
+}
 
 /**
  * The one place event state is decided, so the sweep can ask "does this need a re-render?"
@@ -131,6 +144,24 @@ export function notifyRecipients(event: Event, actorId: string): string[] {
   return [...ids];
 }
 
+const ATTACHMENT = 'attachment://';
+
+/** Forum cards read the starter message's text. Keep the full record in the embed. */
+export function forumPreview(event: Event) {
+  const description = event.description?.trim() ?? '';
+  // A short excerpt also appears above the embed inside the thread. Don't cut a surrogate pair.
+  const chars = [...description];
+  const excerpt = chars.length > 200 ? chars.slice(0, 199).join('').trimEnd() + '…' : description;
+  const image = event.imageUrl;
+  // A bare link lets Discord preview linked media. Uploaded files already belong to the post.
+  const link = image && /^https?:\/\//i.test(image) && image.length <= 2000 ? image : '';
+  const content = event.cancelled
+    ? [`~~${escapeMarkdown(event.title)}~~ **CANCELLED**`, excerpt].filter(Boolean).join('\n')
+    : excerpt || link;
+  // Text copied out of an embed must never turn into a bot ping.
+  return { content, allowedMentions: { parse: [] } };
+}
+
 /** Build the starter-message embed that stores the event. */
 export function toEmbed(event: Event): EmbedBuilder {
   const startsAt = event.startsAt;
@@ -159,7 +190,9 @@ export function toEmbed(event: Event): EmbedBuilder {
       : 'Schedule not set. Choose one with `/event edit recurring:`.',
     inline: true,
   });
-  if (event.pausedUntil && isPaused(event)) {
+  if (event.pausedUntil === 'indefinite') {
+    embed.addFields({ name: 'Paused indefinitely', value: 'Use `/event resume` in this thread to end the pause.' });
+  } else if (event.pausedUntil && isPaused(event)) {
     embed.addFields({
       name: 'Paused until',
       value: `${time(event.pausedUntil, TimestampStyles.LongDateTime)} (${time(event.pausedUntil, TimestampStyles.RelativeTime)})`,
@@ -175,6 +208,13 @@ export function toEmbed(event: Event): EmbedBuilder {
   );
 
   const footer = [MARKER, `org:${event.organizerId}`];
+  // Referencing an upload with setImage consumes the attachment inside the rich embed.
+  // Leave it on the starter message for the forum thumbnail and remember its filename.
+  if (event.imageUrl?.startsWith(ATTACHMENT)) {
+    footer.push(`upload:${event.imageUrl.slice(ATTACHMENT.length)}`);
+  } else if (event.imageUrl) {
+    embed.setImage(event.imageUrl);
+  }
   if (event.reminded) footer.push('reminded');
   if (event.cancelled) footer.push('cancelled');
   if (event.recurring) {
@@ -183,8 +223,17 @@ export function toEmbed(event: Event): EmbedBuilder {
     if (event.recurring.timeZone) footer.push(`tz:${event.recurring.timeZone}`);
     if (event.recurring.anchor) footer.push(`anchor:${event.recurring.anchor.toISOString()}`);
   }
-  if (event.pausedUntil) footer.push(`paused:${event.pausedUntil.getTime()}`);
+  if (event.pausedUntil === 'indefinite') footer.push('paused:indefinite');
+  else if (event.pausedUntil) footer.push(`paused:${event.pausedUntil.getTime()}`);
   return embed.setFooter({ text: footer.join(' · ') });
+}
+
+function readPause(markers: string[]): Event['pausedUntil'] {
+  if (markers.includes('paused:indefinite')) return 'indefinite';
+  const paused = markers.find((marker) => /^paused:\d+$/.test(marker));
+  if (!paused) return null;
+  const deadline = new Date(Number(paused.slice('paused:'.length)));
+  return Number.isFinite(deadline.getTime()) ? deadline : null;
 }
 
 /**
@@ -196,8 +245,7 @@ export function fromEmbed(embed: Embed | APIEmbed): Event {
   const fields: readonly { name: string; value: string }[] = embed.fields ?? [];
   const footer = embed.footer?.text ?? '';
   const markers = footer.split(' · ');
-  const paused = markers.find((marker) => /^paused:\d+$/.test(marker));
-  const pausedUntil = paused ? new Date(Number(paused.slice('paused:'.length))) : null;
+  const upload = markers.find((marker) => marker.startsWith('upload:'))?.slice('upload:'.length);
   const frequency = markers.find((marker) => marker.startsWith('repeat:'))?.slice('repeat:'.length);
   const timeZone = markers.find((marker) => marker.startsWith('tz:'))?.slice('tz:'.length);
   const anchorText = markers.find((marker) => marker.startsWith('anchor:'))?.slice('anchor:'.length);
@@ -214,6 +262,7 @@ export function fromEmbed(embed: Embed | APIEmbed): Event {
   return {
     title,
     description: embed.description ?? null,
+    imageUrl: upload ? ATTACHMENT + upload : embed.image?.url ?? null,
     // Only an explicit TBD is undated; a damaged legacy record keeps its old epoch fallback.
     startsAt: !embed.timestamp && fields.some((f) => f.name === 'When' && f.value === 'TBD')
       ? null
@@ -227,7 +276,7 @@ export function fromEmbed(embed: Embed | APIEmbed): Event {
       timeZone: timeZone && isValidTimeZone(timeZone) ? timeZone : null,
       anchor: anchor && Number.isFinite(anchor.getTime()) ? anchor : null,
     } : null,
-    pausedUntil: pausedUntil && Number.isFinite(pausedUntil.getTime()) ? pausedUntil : null,
+    pausedUntil: readPause(markers),
     // Spelled out rather than looped: `rsvp` must be a complete Rsvp, so adding a fourth
     // choice fails here at compile time instead of producing a half-filled record.
     rsvp: {
@@ -238,11 +287,10 @@ export function fromEmbed(embed: Embed | APIEmbed): Event {
   };
 }
 
-/** A predicate, so callers that pass a possibly-null message get it narrowed for free. */
-export function isOurs(message: Message | null | undefined, clientUserId: string): message is Message {
-  return (
-    message?.author?.id === clientUserId && !!message.embeds?.[0]?.footer?.text?.startsWith(MARKER)
-  );
+/** A link in the preview can give the starter message another embed alongside the event. */
+export function eventEmbed(message: Message, clientUserId: string): Embed | undefined {
+  if (message.author?.id !== clientUserId) return;
+  return message.embeds.find((embed) => embed.footer?.text?.startsWith(MARKER));
 }
 
 /**
@@ -293,9 +341,9 @@ export async function readEvent(
   clientUserId: string,
 ): Promise<EventEntry | null> {
   const { data: message, error } = await tryCatch(thread.fetchStarterMessage({ force: true }));
-  if (error) return null; // Starter message deleted.
-  if (!isOurs(message, clientUserId)) return null;
-  return { thread, message, event: fromEmbed(message.embeds[0]) };
+  if (error || !message) return null; // Starter message deleted.
+  const embed = eventEmbed(message, clientUserId);
+  return embed ? { thread, message, event: fromEmbed(embed) } : null;
 }
 
 /**
